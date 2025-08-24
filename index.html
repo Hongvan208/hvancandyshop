@@ -22,6 +22,7 @@
         <li><a href="javascript:void(0);" onclick="showPage('products')">Sản phẩm</a></li>
         <li><a href="javascript:void(0);" onclick="showPage('cart')">Giỏ hàng</a></li>
         <li><a href="javascript:void(0);" onclick="showPage('orders')">Đơn hàng</a></li>
+        <li><a href="profile.html">Thông tin</a></li>
         <li><a href="javascript:void(0);" onclick="showPage('admin')">Quản lý sản phẩm</a></li>
         <li><button id="login-btn" onclick="openLogin()">Đăng nhập/Đăng ký</button></li>
       </ul>
@@ -171,9 +172,33 @@
   </footer>
 
   </div> <!-- Kết thúc wrapper -->
-  
-<script type="module" src="script.js"></script>
+  <!-- Firebase SDK v9 (modular) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-app.js";
+    import { getAuth } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-auth.js";
+    import { getFirestore } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore.js";
 
+    // Cấu hình Firebase
+    const firebaseConfig = {
+      apiKey: "AIzaSyAzd2XfZJTx2ZOoam3D6vsEFcPr9dov4lo",
+      authDomain: "demo2hongvan.firebaseapp.com",
+      projectId: "demo2hongvan",
+      storageBucket: "demo2hongvan.appspot.com",
+      messagingSenderId: "123806083304",
+      appId: "1:123806083304:web:0898996c0f4e063c19103e"
+    };
+
+    // Khởi tạo app
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    // Gắn vào window để script.js có thể dùng
+    window._firebase = { app, auth, db };
+  </script>
+
+  <!-- Script chính -->
+  <script type="module" src="script.js"></script>
 
 </body>
 </html>

@@ -1,25 +1,16 @@
-// script.js (ES Module Firebase)
+// ===== FIREBASE (v9 modular) =====
 import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-app.js";
 import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signOut,
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
-  onAuthStateChanged
-} from "https://www.gstatic.com/firebasejs/9.22.2/firebase-auth.js";
-import {
-  getFirestore,
-  collection,
-  getDocs,
-  addDoc,
-  deleteDoc,
-  doc,
-  updateDoc
+  getFirestore, collection, addDoc, getDocs, getDoc, setDoc,
+  updateDoc, deleteDoc, doc, query, where
 } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore.js";
+import {
+  getAuth, GoogleAuthProvider, signInWithPopup,
+  createUserWithEmailAndPassword, signInWithEmailAndPassword,
+  signOut, onAuthStateChanged, updateProfile
+} from "https://www.gstatic.com/firebasejs/9.22.2/firebase-auth.js";
 
-// ======= CONFIG FIREBASE ==========
+// ===== CONFIG =====
 const firebaseConfig = {
   apiKey: "AIzaSyAzd2XfZJTx2ZOoam3D6vsEFcPr9dov4lo",
   authDomain: "demo2hongvan.firebaseapp.com",
@@ -28,18 +19,30 @@ const firebaseConfig = {
   messagingSenderId: "123806083304",
   appId: "1:123806083304:web:0898996c0f4e063c19103e"
 };
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
-const provider = new GoogleAuthProvider();
 
-// ======= BIẾN ==========
+// Init
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const auth = getAuth(app);
+const googleProvider = new GoogleAuthProvider();
+
+// ===== CONSTANTS =====
+const ADMIN_EMAILS = new Set(["admin@gmail.com", "shophvan118@gmail.com"]);
+
+// ===== GLOBAL STATE =====
 let products = [];
 let cart = [];
-let currentUser = null;
 let currentDetailIndex = null;
 
-// ======== NAVIGATION ==========
+// ===== UTIL =====
+const $ = (sel) => document.querySelector(sel);
+
+function formatVND(n) {
+  const num = Number(n || 0);
+  return num.toLocaleString() + "₫";
+}
+
+// ===== NAVIGATION =====
 function showPage(pageId) {
   document.querySelectorAll('.page').forEach(page => {
     page.classList.toggle('active', page.id === pageId);
@@ -49,137 +52,148 @@ function showPage(pageId) {
 }
 window.showPage = showPage;
 
-// ======== AUTH ==========
+// ===== AUTH =====
 function openLogin() {
-  document.getElementById('authModal').classList.remove('hidden');
-  document.getElementById('loginForm').classList.remove('hidden');
-  document.getElementById('registerForm').classList.add('hidden');
+  $('#authModal').classList.remove('hidden');
+  $('#loginForm').classList.remove('hidden');
+  $('#registerForm').classList.add('hidden');
 }
 window.openLogin = openLogin;
 
-document.getElementById('closeAuth').onclick = () => {
-  document.getElementById('authModal').classList.add('hidden');
-};
+$("#closeAuth")?.addEventListener("click", () => {
+  $("#authModal").classList.add("hidden");
+});
+$("#showRegister")?.addEventListener("click", () => {
+  $("#loginForm").classList.add("hidden");
+  $("#registerForm").classList.remove("hidden");
+});
+$("#showLogin")?.addEventListener("click", () => {
+  $("#registerForm").classList.add("hidden");
+  $("#loginForm").classList.remove("hidden");
+});
 
-document.getElementById('showRegister').onclick = () => {
-  document.getElementById('loginForm').classList.add('hidden');
-  document.getElementById('registerForm').classList.remove('hidden');
-};
+// ===== AUTH HELPERS =====
+async function upsertUserProfileInFirestore(user, roleHint = "user") {
+  if (!user) return;
+  const role = ADMIN_EMAILS.has((user.email || "").toLowerCase()) ? "admin" : roleHint;
+  const userDoc = doc(db, "users", user.uid);
+  const snapshot = await getDoc(userDoc);
 
-document.getElementById('showLogin').onclick = () => {
-  document.getElementById('registerForm').classList.add('hidden');
-  document.getElementById('loginForm').classList.remove('hidden');
-};
+  const payload = {
+    uid: user.uid,
+    email: user.email || "",
+    username: user.displayName || user.email || "User",
+    role: role,
+    updatedAt: new Date().toISOString()
+  };
 
-// ======== ĐĂNG NHẬP / ĐĂNG KÝ EMAIL ==========
-document.querySelector("#registerForm form").onsubmit = async function(e){
-  e.preventDefault();
-  const username = document.getElementById("newUsername").value.trim();
-  const email = document.getElementById("newEmail").value.trim();
-  const password = document.getElementById("newPassword").value.trim();
-  const confirm = document.getElementById("confirmPassword").value.trim();
-  if (!username || !email || !password || !confirm) return alert("Vui lòng điền đầy đủ thông tin!");
-  if (password !== confirm) return alert("Mật khẩu xác nhận không khớp!");
-  try {
-    const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-    currentUser = { uid: userCredential.user.uid, username, role: 'user' };
-    await addDoc(collection(db, "users"), currentUser);
-    localStorage.setItem("currentUser", JSON.stringify(currentUser));
-    updateNavbarForUser();
-    alert("Đăng ký thành công!");
-    document.getElementById("showLogin").click();
-  } catch(err){
-    console.error(err);
-    alert("Đăng ký thất bại! " + err.message);
+  if (snapshot.exists()) {
+    await updateDoc(userDoc, payload);
+  } else {
+    payload.createdAt = new Date().toISOString();
+    await setDoc(userDoc, payload);
   }
-};
+  return role;
+}
 
-document.querySelector("#loginForm form").onsubmit = async function(e){
-  e.preventDefault();
-  const email = document.getElementById("username").value.trim();
-  const password = document.getElementById("password").value.trim();
-  if (!email || !password) return alert("Vui lòng nhập đầy đủ!");
+async function getUserRole(user) {
+  if (!user) return "guest";
+  if (ADMIN_EMAILS.has((user.email || "").toLowerCase())) return "admin";
+  const userDoc = await getDoc(doc(db, "users", user.uid));
+  if (userDoc.exists()) return userDoc.data().role || "user";
+  return "user";
+}
+
+// ===== AUTH: REGISTER / LOGIN =====
+const registerForm = $("#registerForm form");
+if (registerForm) {
+  registerForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const username = $("#newUsername").value.trim();
+    const email = $("#newEmail").value.trim();
+    const password = $("#newPassword").value.trim();
+    const confirm = $("#confirmPassword").value.trim();
+    if (!username || !email || !password || !confirm)
+      return alert("Vui lòng điền đầy đủ thông tin!");
+    if (password !== confirm)
+      return alert("Mật khẩu xác nhận không khớp!");
+
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName: username });
+      await upsertUserProfileInFirestore(cred.user, "user");
+      alert("Đăng ký thành công!");
+      $("#showLogin").click();
+    } catch (err) {
+      alert("Lỗi đăng ký: " + err.message);
+    }
+  };
+}
+
+const loginForm = $("#loginForm form");
+if (loginForm) {
+  loginForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const email = $("#username").value.trim();
+    const password = $("#password").value.trim();
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      await upsertUserProfileInFirestore(cred.user);
+      $("#authModal").classList.add("hidden");
+    } catch (err) {
+      alert("Đăng nhập thất bại: " + err.message);
+    }
+  };
+}
+
+async function loginWithGoogle() {
   try {
-    const userCredential = await signInWithEmailAndPassword(auth, email, password);
-    // Lấy username & role từ Firestore
-    const usersSnap = await getDocs(collection(db, "users"));
-    const found = usersSnap.docs.map(d => d.data()).find(u => u.uid === userCredential.user.uid);
-    currentUser = found || { uid: userCredential.user.uid, username: email, role: 'user' };
-    localStorage.setItem("currentUser", JSON.stringify(currentUser));
-    updateNavbarForUser();
-    document.getElementById("authModal").classList.add("hidden");
-    alert(`Chào ${currentUser.username}!`);
-  } catch(err){
-    console.error(err);
-    alert("Đăng nhập thất bại! " + err.message);
+    const result = await signInWithPopup(auth, googleProvider);
+    await upsertUserProfileInFirestore(result.user);
+    $("#authModal").classList.add("hidden");
+  } catch (e) {
+    alert("Đăng nhập Google thất bại!");
   }
-};
-
-// ======== ĐĂNG NHẬP GOOGLE ==========
-function loginWithGoogle() {
-  signInWithPopup(auth, provider)
-    .then(async (result) => {
-      const user = result.user;
-      const username = user.displayName || user.email;
-      const role = username.toLowerCase() === "admin" ? "admin" : "user";
-      // Lưu Firestore nếu chưa có
-      const usersSnap = await getDocs(collection(db, "users"));
-      if (!usersSnap.docs.find(d => d.data().uid === user.uid)) {
-        await addDoc(collection(db, "users"), { uid: user.uid, username, role });
-      }
-      currentUser = { uid: user.uid, username, role };
-      localStorage.setItem("currentUser", JSON.stringify(currentUser));
-      updateNavbarForUser();
-      document.getElementById("authModal").classList.add("hidden");
-      alert(`Chào ${username}!`);
-    })
-    .catch(err => {
-      console.error(err);
-      alert("Đăng nhập Google thất bại!");
-    });
 }
 window.loginWithGoogle = loginWithGoogle;
 
-// ======== LOGOUT ==========
-function logoutUser() {
-  signOut(auth).catch(console.error);
-  currentUser = null;
-  localStorage.removeItem("currentUser");
-  updateNavbarForUser();
+async function logoutUser() {
+  await signOut(auth);
 }
 window.logoutUser = logoutUser;
 
-// ======== UPDATE NAVBAR ==========
-function updateNavbarForUser() {
-  const loginBtn = document.getElementById("login-btn");
-  const adminSection = document.getElementById("admin");
-  const current = JSON.parse(localStorage.getItem("currentUser"));
-  if (current) {
-    currentUser = current.username;
-    loginBtn.innerHTML = `${current.username} | Đăng xuất`;
+async function updateNavbarForUser(user) {
+  const loginBtn = $("#login-btn");
+  const adminSection = $("#admin");
+  if (!loginBtn) return;
+  if (user) {
+    const role = await getUserRole(user);
+    loginBtn.innerHTML = `${user.displayName || user.email} | Đăng xuất`;
     loginBtn.onclick = logoutUser;
-    if (adminSection) adminSection.style.display = current.role === 'admin' ? 'block' : 'none';
+    if (adminSection) adminSection.style.display = role === "admin" ? "block" : "none";
   } else {
     loginBtn.innerHTML = "Đăng nhập/Đăng ký";
     loginBtn.onclick = openLogin;
-    if (adminSection) adminSection.style.display = 'none';
+    if (adminSection) adminSection.style.display = "none";
   }
 }
 
-// ======== PRODUCTS ==========
+onAuthStateChanged(auth, async (user) => {
+  await updateNavbarForUser(user);
+});
+
+// ===== PRODUCTS =====
 async function fetchProducts() {
-  try {
-    const snap = await getDocs(collection(db, "products"));
-    products = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    renderProducts();
-    renderAdminProducts();
-  } catch(err){
-    console.error(err);
-  }
+  products = [];
+  const snap = await getDocs(collection(db, "products"));
+  snap.forEach(docSnap => products.push({ id: docSnap.id, ...docSnap.data() }));
+  renderProducts();
+  renderAdminProducts();
 }
 
 function renderProducts() {
-  const container = document.getElementById("product-list");
+  const container = $("#product-list");
+  if (!container) return;
   container.innerHTML = "";
   products.forEach((p, index) => {
     const div = document.createElement("div");
@@ -188,245 +202,259 @@ function renderProducts() {
       <img src="${p.image}" alt="${p.name}">
       <h3>${p.name}</h3>
       <p>${p.description}</p>
-      <p><b>${Number(p.price).toLocaleString()}₫</b></p>
+      <p><b>${formatVND(p.price)}</b></p>
+      <p>Số lượng còn: ${p.quantity ?? 0}</p>
       <button onclick="viewDetail(${index})">Xem chi tiết</button>
-      <button onclick="addToCart(${index})">Thêm vào giỏ</button>
+      <button onclick="addToCart(${index})" ${p.quantity <= 0 ? "disabled" : ""}>Thêm vào giỏ</button>
     `;
     container.appendChild(div);
   });
 }
-window.fetchProducts = fetchProducts;
 
-// ======== ADMIN PRODUCTS ==========
-async function addProduct(e){
-  e.preventDefault();
-  const name = document.getElementById("admin-name").value.trim();
-  const desc = document.getElementById("admin-desc").value.trim();
-  const price = document.getElementById("admin-price").value.trim();
-  const image = document.getElementById("admin-image").value.trim();
-  if (!name || !desc || !price || !image) return alert("Vui lòng nhập đầy đủ thông tin");
-
-  try {
-    await addDoc(collection(db,"products"),{name, description: desc, price, image});
-    alert("Thêm sản phẩm thành công!");
-    fetchProducts();
-    document.querySelector("#admin-section form").reset();
-  } catch(err){
-    console.error(err);
-    alert("Lỗi khi thêm sản phẩm!");
-  }
+// ===== DETAIL POPUP =====
+function viewDetail(index) {
+  currentDetailIndex = index;
+  const p = products[index];
+  if (!p) return;
+  $("#detailName").innerText = p.name;
+  $("#detailImage").src = p.image;
+  $("#detailDesc").innerText = p.description;
+  $("#detailPrice").innerText = formatVND(p.price);
+  $("#detailStock").innerText = `Số lượng còn: ${p.quantity ?? 0}`;
+  $("#detailCreatedAt").innerText = p.createdAt ? "Ngày thêm: " + new Date(p.createdAt).toLocaleDateString() : "";
+  $("#productDetailModal").classList.remove("hidden");
 }
-window.addProduct = addProduct;
+window.viewDetail = viewDetail;
 
-async function deleteProduct(id){
-  if(!confirm("Xoá sản phẩm này?")) return;
-  try {
-    await deleteDoc(doc(db,"products",id));
-    alert("Đã xoá sản phẩm");
-    fetchProducts();
-  } catch(err){
-    console.error(err);
-    alert("Lỗi xoá sản phẩm!");
-  }
+$("#closeProductDetail")?.addEventListener("click", () => {
+  $("#productDetailModal").classList.add("hidden");
+});
+
+let detailAddBtn = document.getElementById("detailAddToCart");
+if (!detailAddBtn) {
+  detailAddBtn = document.createElement("button");
+  detailAddBtn.id = "detailAddToCart";
+  detailAddBtn.textContent = "Thêm vào giỏ";
+  document.querySelector("#productDetailModal .popup-content")?.appendChild(detailAddBtn);
 }
+detailAddBtn.onclick = () => {
+  if (currentDetailIndex !== null) addToCart(currentDetailIndex);
+  $("#productDetailModal").classList.add("hidden");
+};
 
-function renderAdminProducts(){
-  const adminList = document.getElementById('admin-product-list');
-  adminList.innerHTML = '';
-  products.forEach(p => {
-    const div = document.createElement('div');
-    div.className = 'admin-product-item';
-    div.innerHTML = `
-      <img src="${p.image}" style="max-width:100px; border-radius:8px"><br>
-      <strong>${p.name}</strong><br>
-      <em>${p.description}</em><br>
-      <span>${Number(p.price).toLocaleString()}₫</span><br>
-      <button onclick="deleteProduct('${p.id}')">Xoá sản phẩm</button>
-    `;
-    adminList.appendChild(div);
-  });
-}
-window.renderAdminProducts = renderAdminProducts;
-
-// ======== CART ==========
-function addToCart(index){
-  const productToAdd = products[index];
-  const existing = cart.find(item=>item.product.id===productToAdd.id);
-  if(existing) existing.quantity += 1;
-  else cart.push({product: productToAdd, quantity: 1});
+// ===== CART =====
+function addToCart(index) {
+  const p = products[index];
+  if (!p || (p.quantity ?? 0) <= 0) return alert("Sản phẩm hết hàng!");
+  const existing = cart.find(item => item.product.id === p.id);
+  if (existing) existing.quantity += 1;
+  else cart.push({ product: p, quantity: 1 });
+  alert("Đã thêm sản phẩm vào giỏ");
   updateCart();
 }
 window.addToCart = addToCart;
 
-function updateCart(){
-  const cartList = document.getElementById("cart-list");
-  cartList.innerHTML = "";
+function updateCart() {
+  const list = $("#cart-list");
+  if (!list) return;
+  list.innerHTML = "";
   let total = 0;
-  cart.forEach((item,i)=>{
-    total += Number(item.product.price)*item.quantity;
-    cartList.innerHTML += `
+  cart.forEach((item, i) => {
+    total += item.product.price * item.quantity;
+    list.innerHTML += `
       <div class="cart-item-card">
         <div class="cart-item-left">
           <img src="${item.product.image}" alt="${item.product.name}" class="product-image">
           <div class="product-info">
-            <h4 class="product-name">${item.product.name}</h4>
-            <p class="product-price">${Number(item.product.price).toLocaleString()}₫</p>
+            <h4>${item.product.name}</h4>
+            <p>${formatVND(item.product.price)}</p>
           </div>
         </div>
         <div class="cart-item-right">
           <div class="quantity-control">
-            <button class="quantity-btn decrease" onclick="decreaseQuantity(${i})">-</button>
-            <span class="quantity-value">${item.quantity}</span>
-            <button class="quantity-btn increase" onclick="increaseQuantity(${i})">+</button>
+            <button onclick="decreaseQuantity(${i})">-</button>
+            <span>${item.quantity}</span>
+            <button onclick="increaseQuantity(${i})">+</button>
           </div>
-          <button class="remove-btn" onclick="removeCart(${i})">Xóa</button>
+          <button onclick="removeCart(${i})">Xóa</button>
         </div>
       </div>
     `;
   });
-  document.getElementById("total").innerText = `Tổng tiền: ${total.toLocaleString()}₫`;
+  $("#total").innerText = `Tổng tiền: ${formatVND(total)}`;
 }
 window.updateCart = updateCart;
 
-function increaseQuantity(i){ cart[i].quantity += 1; updateCart(); }
-function decreaseQuantity(i){ if(cart[i].quantity>1) cart[i].quantity-=1; else removeCart(i); updateCart(); }
-function removeCart(i){ cart.splice(i,1); updateCart(); }
+function increaseQuantity(i) {
+  if (!cart[i]) return;
+  if (cart[i].quantity >= cart[i].product.quantity)
+    return alert("Không đủ hàng!");
+  cart[i].quantity++;
+  updateCart();
+}
 window.increaseQuantity = increaseQuantity;
+
+function decreaseQuantity(i) {
+  if (!cart[i]) return;
+  if (cart[i].quantity > 1) cart[i].quantity--;
+  else cart.splice(i, 1);
+  updateCart();
+}
 window.decreaseQuantity = decreaseQuantity;
+
+function removeCart(i) {
+  cart.splice(i, 1);
+  updateCart();
+}
 window.removeCart = removeCart;
 
-// ======== ORDERS ==========
-async function checkout(){
-  if(!cart.length) return alert("Giỏ hàng trống!");
-  const address = document.getElementById("address").value.trim();
-  if(!address) return alert("Vui lòng nhập địa chỉ giao hàng!");
+// ===== CHECKOUT =====
+async function checkout() {
+  if (!cart.length) return alert("Giỏ hàng trống!");
+  const address = $("#address").value.trim();
+  if (!address) return alert("Vui lòng nhập địa chỉ!");
 
-  const user = JSON.parse(localStorage.getItem("currentUser")) || { username: "khách", role:"user" };
-  const total = cart.reduce((s,item)=>s+Number(item.product.price)*item.quantity,0);
+  const user = auth.currentUser;
+  const total = cart.reduce((s, i) => s + i.product.price * i.quantity, 0);
   const order = {
-    username: user.username,
-    uid: user.uid || "",
+    username: user ? (user.displayName || user.email) : "khách",
+    userUid: user ? user.uid : null,
     date: new Date().toISOString(),
-    address,
-    items: cart.map(item=>({name:item.product.name, quantity:item.quantity})),
+    items: cart.map(i => ({ productId: i.product.id, name: i.product.name, quantity: i.quantity, price: i.product.price })),
     total,
-    status:"Đang xử lý"
+    status: "Đang xử lý",
+    address
   };
-  try {
-    await addDoc(collection(db,"orders"),order);
-    alert("Đặt hàng thành công!");
-    cart = [];
-    updateCart();
-    document.getElementById("address").value = "";
-  } catch(err){
-    console.error(err);
-    alert("Lỗi khi đặt hàng!");
+
+  await addDoc(collection(db, "orders"), order);
+
+  // trừ tồn kho
+  for (let i of cart) {
+    const ref = doc(db, "products", i.product.id);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const currentQty = snap.data().quantity || 0;
+      await updateDoc(ref, { quantity: Math.max(0, currentQty - i.quantity) });
+    }
   }
+
+  alert("Đặt hàng thành công!");
+  cart = [];
+  updateCart();
+  $("#address").value = "";
+  fetchProducts();
 }
 window.checkout = checkout;
 
-async function renderOrders(){
-  const orderList = document.getElementById("order-list");
-  const current = JSON.parse(localStorage.getItem("currentUser"));
-  if(!current) { orderList.innerHTML="<p>Vui lòng đăng nhập để xem đơn hàng!</p>"; return; }
-  try {
-    const snap = await getDocs(collection(db,"orders"));
-    let orders = snap.docs.map(d=>({id:d.id, ...d.data()}));
-    const filtered = current.role==="admin"?orders:orders.filter(o=>o.uid===current.uid);
+// ===== ORDERS =====
+async function renderOrders() {
+  const list = $("#order-list");
+  list.innerHTML = "";
+  const user = auth.currentUser;
+  const role = await getUserRole(user);
+  let qRef;
+  if (role === "admin") qRef = collection(db, "orders");
+  else if (user) qRef = query(collection(db, "orders"), where("userUid", "==", user.uid));
+  else return list.innerHTML = "<p>Vui lòng đăng nhập để xem đơn hàng!</p>";
 
-    if(!filtered.length){ orderList.innerHTML="<p>Không có đơn hàng nào.</p>"; return; }
+  const snap = await getDocs(qRef);
+  if (snap.empty) return list.innerHTML = "<p>Không có đơn hàng.</p>";
 
-    orderList.innerHTML="";
-    filtered.forEach(order=>{
-      const div = document.createElement("div");
-      div.className="order-card";
-      div.innerHTML=`
-        <strong>Khách hàng:</strong> ${order.username}<br>
-        <strong>Ngày đặt:</strong> ${new Date(order.date).toLocaleString()}<br>
-        <strong>Sản phẩm:</strong>
-        <ul>${order.items.map(i=>`<li>${i.name} x ${i.quantity}</li>`).join("")}</ul>
-        <strong>Tổng tiền:</strong> ${Number(order.total).toLocaleString()}₫<br>
-        <strong>Trạng thái:</strong> ${
-          current.role==="admin"?
-          `<select onchange="updateOrderStatus('${order.id}', this.value)">
-            <option ${order.status==="Đang xử lý"?"selected":""}>Đang xử lý</option>
-            <option ${order.status==="Đang giao"?"selected":""}>Đang giao</option>
-            <option ${order.status==="Đã giao"?"selected":""}>Đã giao</option>
-          </select>`: order.status
-        }
-        ${current.role==="admin"?`<br><button onclick="deleteOrder('${order.id}')">Xoá đơn hàng</button>`:""}
-      `;
-      orderList.appendChild(div);
-    });
-  } catch(err){ console.error(err); orderList.innerHTML="<p>Lỗi khi tải đơn hàng!</p>"; }
+  snap.forEach(docSnap => {
+    const o = { id: docSnap.id, ...docSnap.data() };
+    const div = document.createElement("div");
+    div.className = "order-card";
+    div.innerHTML = `
+      <strong>Khách hàng:</strong> ${o.username}<br>
+      <strong>Ngày đặt:</strong> ${new Date(o.date).toLocaleString()}<br>
+      <strong>Sản phẩm:</strong><ul>${o.items.map(i => `<li>${i.name} x${i.quantity}</li>`).join("")}</ul>
+      <strong>Tổng tiền:</strong> ${formatVND(o.total)}<br>
+      <strong>Trạng thái:</strong> ${
+        role === "admin" ?
+        `<select onchange="updateOrderStatus('${o.id}', this.value)">
+          <option ${o.status==="Đang xử lý"?"selected":""}>Đang xử lý</option>
+          <option ${o.status==="Đang giao"?"selected":""}>Đang giao</option>
+          <option ${o.status==="Đã giao"?"selected":""}>Đã giao</option>
+        </select>` : o.status
+      }
+      ${role === "admin" ? `<br><button onclick="deleteOrder('${o.id}')">Hủy đơn hàng</button>`:""}
+    `;
+    list.appendChild(div);
+  });
 }
 window.renderOrders = renderOrders;
 
-async function deleteOrder(id){
-  if(!confirm("Bạn có chắc chắn muốn xoá đơn hàng này?")) return;
-  try {
-    await deleteDoc(doc(db,"orders",id));
-    renderOrders();
-  } catch(err){ console.error(err); alert("Lỗi xoá đơn hàng!"); }
-}
-window.deleteOrder = deleteOrder;
-
-async function updateOrderStatus(id, status){
-  try {
-    await updateDoc(doc(db,"orders",id), { status });
-    renderOrders();
-  } catch(err){ console.error(err); alert("Lỗi cập nhật trạng thái!"); }
+async function updateOrderStatus(id, st) {
+  await updateDoc(doc(db, "orders", id), { status: st });
+  renderOrders();
 }
 window.updateOrderStatus = updateOrderStatus;
 
-// ======== EXPORT CSV ==========
-async function exportOrdersToCSV(){
-  try{
-    const snap = await getDocs(collection(db,"orders"));
-    const orders = snap.docs.map(d=>d.data());
-    if(!orders.length) return alert("Không có đơn hàng để xuất!");
-    let csv = "Tên người dùng,Ngày đặt,Sản phẩm,Tổng tiền,Trạng thái\n";
-    orders.forEach(o=>{
-      const items = o.items.map(i=>`${i.name} x${i.quantity}`).join(" / ");
-      csv += `${o.username},${new Date(o.date).toLocaleString()},"${items}",${Number(o.total).toLocaleString()}₫,${o.status}\n`;
-    });
-    const blob = new Blob([csv],{type:"text/csv;charset=utf-8;"});
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = "don-hang.csv";
-    link.click();
-  } catch(err){ console.error(err); alert("Lỗi xuất CSV!"); }
-}
-window.exportOrdersToCSV = exportOrdersToCSV;
-
-// ======== IMPORT SẢN PHẨM MẪU TỪ MOCKAPI NẾU FIRESTORE TRỐNG ==========
-async function importProductsIfEmpty() {
-  try {
-    const snap = await getDocs(collection(db, "products"));
-    if (snap.empty) {
-      // Lấy sản phẩm từ MockAPI
-      const res = await fetch('https://680e2d31c47cb8074d925038.mockapi.io/api/candyshop/products');
-      const mockProducts = await res.json();
-      // Thêm từng sản phẩm vào Firestore
-      for (const p of mockProducts) {
-        await addDoc(collection(db, "products"), {
-          name: p.name,
-          description: p.description,
-          price: Number(p.price),
-          image: p.image
-        });
-      }
-      console.log("Đã import sản phẩm mẫu từ MockAPI vào Firestore!");
-    }
-  } catch(err) {
-    console.error("Lỗi import sản phẩm:", err);
-  }
-}
-
-//
-window.onload = async () => {
-  await importProductsIfEmpty(); // import nếu trống
-  fetchProducts();
-  updateNavbarForUser();
+async function deleteOrder(id) {
+  if (!confirm("Bạn chắc chắn muốn hủy đơn này?")) return;
+  await deleteDoc(doc(db, "orders", id));
   renderOrders();
+}
+window.deleteOrder = deleteOrder;
+
+// ===== ADMIN PRODUCTS =====
+async function addProduct(e) {
+  e.preventDefault();
+  const role = await getUserRole(auth.currentUser);
+  if (role!=="admin") return alert("Không có quyền!");
+  const name=$("#admin-name").value.trim();
+  const desc=$("#admin-desc").value.trim();
+  const price=Number($("#admin-price").value.trim());
+  const qty=Number($("#admin-quantity").value.trim());
+  const image=$("#admin-image").value.trim();
+  if (!name||!desc||isNaN(price)||isNaN(qty)||!image) return alert("Thông tin không hợp lệ");
+  await addDoc(collection(db,"products"),{name,description:desc,price,image,quantity:qty,createdAt:new Date().toISOString()});
+  alert("Đã thêm sản phẩm");
+  e.target.reset();
+  fetchProducts();
+}
+window.addProduct = addProduct;
+
+async function renderAdminProducts() {
+  const list=$("#admin-product-list");
+  list.innerHTML="";
+  products.forEach(p=>{
+    const div=document.createElement("div");
+    div.className="admin-product-item";
+    div.innerHTML=`
+      <img src="${p.image}" style="max-width:100px"><br>
+      <strong>${p.name}</strong><br>
+      <em>${p.description}</em><br>
+      <span>${formatVND(p.price)}</span><br>
+      <p>Số lượng: ${p.quantity??0}</p>
+      <button onclick="changeQuantity('${p.id}',1)">➕ Tăng</button>
+      <button onclick="changeQuantity('${p.id}',-1)">➖ Giảm</button>
+      <button onclick="deleteProduct('${p.id}')">Xóa sản phẩm</button>
+    `;
+    list.appendChild(div);
+  });
+}
+window.renderAdminProducts=renderAdminProducts;
+
+async function changeQuantity(id,delta){
+  const ref=doc(db,"products",id);
+  const snap=await getDoc(ref);
+  if (!snap.exists()) return;
+  const newQty=Math.max(0,(snap.data().quantity||0)+delta);
+  await updateDoc(ref,{quantity:newQty});
+  fetchProducts();
+}
+window.changeQuantity=changeQuantity;
+
+async function deleteProduct(id){
+  if(!confirm("Xóa sản phẩm này?")) return;
+  await deleteDoc(doc(db,"products",id));
+  fetchProducts();
+}
+window.deleteProduct=deleteProduct;
+
+// ===== INIT =====
+window.onload=()=>{
+  fetchProducts();
+  updateNavbarForUser(auth.currentUser);
 };
